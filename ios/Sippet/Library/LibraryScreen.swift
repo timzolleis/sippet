@@ -28,6 +28,7 @@ struct LibraryScreen: View {
             NavigationStack(path: $navigation.path) {
                 root
                     .navigationDestination(for: LibraryRoute.self, destination: destination)
+                    .toolbar { simulateClaude }
             }
         }
         .environment(\.zoomNamespace, zoom)
@@ -35,7 +36,7 @@ struct LibraryScreen: View {
         .environment(organizer)
         .modifier(OrganizePrompts(organizer: organizer))
         .overlay(alignment: .top) {
-            LibraryBanners(store: store, notice: model.sync?.lastNotice, isOffline: model.isOffline && !model.isConnecting) { id in
+            LibraryBanners(store: store, notice: model.lastNotice, isOffline: model.isOffline && !model.isConnecting) { id in
                 navigation.open(.recipe(id, zoom: nil))
             }
         }
@@ -43,6 +44,25 @@ struct LibraryScreen: View {
         #if DEBUG
         .modifier(DebugLibraryScript(store: store, navigation: navigation, showSettings: $showSettings, columns: $columns))
         .task { await DemoChurn.run(store: store) }
+        #endif
+    }
+
+    /// Looking around: Claude's next change, as it would arrive from a real library (ios.md Sample library).
+    @ToolbarContentBuilder private var simulateClaude: some ToolbarContent {
+        if let sample = model.sample, !isScreenshot {
+            ToolbarItem(placement: .topBarTrailing) {
+                // Words, not a lone sparkle: the toolbar drops a label's title, and a first look needs it.
+                Button("Simulate Claude") { sample.simulateClaude() }
+            }
+        }
+    }
+
+    /// -SippetDemo screenshots show the library as a cook's, without the sample's controls.
+    private var isScreenshot: Bool {
+        #if DEBUG
+        LaunchArguments.has("-SippetDemo")
+        #else
+        false
         #endif
     }
 

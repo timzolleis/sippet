@@ -13,6 +13,7 @@ Host mapping:
 - Swift 6 with strict concurrency, SwiftUI with `@Observable`, iOS 26.1, iPhone and iPad, no third-party packages.
 - The cooking math is a port of `src/domain/cooking` and `recipeMatchesFilter`. It is checked against golden files the TypeScript domain generates.
 - Free Apple account: Simulator, and personal-team builds on a phone (7 days). Nothing needs a paid entitlement; AlarmKit needs only `NSAlarmKitUsageDescription`. The widget extension is a second App ID on the team, so Xcode must be signed in to create its profile.
+- App Store: the paid team FSWQJNJ9FW. `ios/scripts/archive.sh [--upload]` archives with the commit count as the build number. Unlisted first, public later.
 - Cook-mode timers are system alarms (AlarmKit) with a countdown Live Activity from a widget extension, `SippetWidgets`. They ring with the app closed, through silent mode and Focus.
 
 Out of scope:
@@ -27,6 +28,8 @@ Stories: [cooking](../stories/cooking.md), [sync](../stories/sync.md), [library]
 |---|---|---|
 | The cook signs in on a device. | account 2, 8 | `SignInScreen`, `SignIn` |
 | The cook signs a device out. | account 8 | `SettingsScreen` |
+| The cook deletes the account; every device forgets its copy. | account 9 | `SettingsScreen`, `SyncEngine`, `AppModel.forgetAccount` |
+| Someone without an invitation looks around and sees Claude at work. | account 7 | `SignInScreen`, `SampleLibrary` |
 | A device loads the library, catches up, and hears about changes. | sync 1–4, 6 | `SyncEngine` |
 | A device reads, searches, and filters the library offline. | sync 5, cooking 9, library 13, 14 | `LibraryStore`, `LibraryScreen` |
 | The cook reads a recipe as a table. | cooking 1 | `recipeTable`, `RecipeTableScreen` (landscape) |
@@ -48,12 +51,16 @@ ios/
 │  ├─ Recipe/                  RecipeScreen, RecipeReading, RecipeHeader, IngredientList, FlowSteps, RecipeTableScreen
 │  ├─ Cook/                    CookModeScreen, CookPage, CookFlowStrip, TimerViews, CookTimers (AlarmKit, notification fallback)
 │  ├─ Art/                     RecipeArt (Metal), RecipeArtView, Theme
-│  ├─ Account/                 SignInScreen, SettingsScreen
+│  ├─ Account/                 SignInScreen, SettingsScreen (sign out, delete account, privacy)
+│  ├─ Sample/                  SampleLibrary, SampleRecipes: "Look around" without an account
 │  ├─ Components/              shared views and formatting: Format, Facts, Typography, Flow, Styles, Colors, Memo
-│  ├─ Debug/                   launch-argument scripts, fixtures, the demo library (DEBUG only)
-│  ├─ Localizable.xcstrings     de, en; "du" in German
-│  ├─ InfoPlist.xcstrings       NSAlarmKitUsageDescription, de and en
-│  └─ Info.plist               URL type de.bastelboxx.sippet; NSAppTransportSecurity.NSAllowsLocalNetworking; NSAlarmKitUsageDescription
+│  ├─ Debug/                   launch-argument scripts, fixtures, DemoChurn (DEBUG only)
+│  ├─ Localizable.xcstrings     de, en; "du" in German; ios/scripts/check-strings.py fails on a string without German
+│  ├─ InfoPlist.xcstrings       NSAlarmKitUsageDescription, the bundle names, de and en
+│  ├─ PrivacyInfo.xcprivacy    no tracking; user content, device id, email, linked, for app functionality; UserDefaults CA92.1
+│  └─ Info.plist               URL type de.bastelboxx.sippet; NSAllowsLocalNetworking (no review justification needed);
+│                              NSAlarmKitUsageDescription; ITSAppUsesNonExemptEncryption NO (HTTPS only)
+├─ scripts/                    archive.sh (App Store), screenshots.sh (the sample library, 6.9" and 13"), check-strings.py
 ├─ SippetWidgets/              widget extension de.bastelboxx.sippet.widgets: the timer countdown on the Lock Screen and in the Dynamic Island
 ├─ Shared/                     compiled into the app and SippetWidgets: CookTimerMetadata, CookTimerID, the timer intents
 └─ SippetCore/                 Swift package (macOS 15 + iOS 26), no UIKit; `swift test` runs without Xcode
@@ -202,6 +209,11 @@ SignInScreen "Mit Passkey anmelden"
 ├─ SignIn.exchange(callback): checks state and iss, POST token_endpoint → TokenStore
 └─ SyncEngine.start() → getLibrary
 Sign out (Settings): POST revocation_endpoint (refresh token, best effort), delete the Keychain items and library.json
+Delete account (Settings, account rule 9):
+├─ confirmationDialog "Konto löschen?" → ASWebAuthenticationSession <server>/account?delete=app
+├─ the page confirms with a fresh passkey, POST /api/account/delete, then de.bastelboxx.sippet:/account-deleted
+└─ AppModel.forgetAccount(): library.json and the Keychain tokens gone; SignInScreen "Dein Konto ist gelöscht."
+   Cancelling the sheet changes nothing. Other devices learn it from a 410 or the live socket's 4410 (Sync)
 ```
 
 - Debug only: if the scheme environment has `SIPPET_REFRESH_TOKEN` and the Keychain has no token, it is stored. `pnpm device-token` prints one for `pnpm dev`. This is the way in when passkeys don't work in the Simulator (Verify 1).
@@ -210,8 +222,9 @@ Sign out (Settings): POST revocation_endpoint (refresh token, best effort), dele
 
 ```text
 SippetApp
-├─ SignInScreen                    signed out
-└─ LibraryScreen                   NavigationSplitView: sidebar | a NavigationStack rooted at the sidebar's choice; iPhone collapses
+├─ SignInScreen                    signed out: "Mit Passkey anmelden", "Umschauen" (by invitation, account rule 7),
+│                                  Datenschutz; "Dein Konto ist gelöscht." after a deletion
+└─ LibraryScreen                   signed in, or looking around over SampleLibrary (see Sample library); NavigationSplitView: sidebar | a NavigationStack rooted at the sidebar's choice; iPhone collapses
    │                               to one stack. A recipe or folder tile pushes with a zoom out of its art (navigationTransition(.zoom))
    ├─ sidebar     Alle Rezepte · Sammlungen (art mosaic) · Intelligente Sammlungen (filter symbol) · Tags (chips in the
    │              recipe art's colours) · Papierkorb · Einstellungen; each with its count
@@ -268,7 +281,9 @@ SippetApp
              step after it until the step that waits: at "mit dem Mixer gut verrühren": "Ofen auf 170 °C O/U vorheizen" (cooking 5)
            "Alle Zutaten": a button at the bottom opens the full checked list as a sheet
            the screen stays awake while open
-SettingsScreen     units default, device name, "Konto verwalten" (opens <server>/account), abmelden
+SettingsScreen     units default, colour, device name, "Konto verwalten" (opens <server>/account), abmelden,
+                   "Konto löschen …", Datenschutz (<production>/privacy); looking around: "Anmelden" instead of the account
+empty library      "Noch keine Rezepte" + "Claude verbinden" (opens <server>/account, where the cook connects Claude)
 banner             SyncEngine.lastNotice, 4 s (sync 4); "Offline" pill while offline (sync 5); launch shows the library from disk at once, no pill until the first connect has tried
 ```
 
@@ -277,6 +292,24 @@ banner             SyncEngine.lastNotice, 4 s (sync 4); "Offline" pill while off
 - Scaling and units are view state per recipe screen. The units default comes from Settings.
 - A scroll never recomputes the recipe: `RecipeReading` (scaled recipe, rail, ingredient groups) is memoized by recipe id, revision, yield, and units; the table's layout by reading, width, and text size. Library lists come precomputed from `LibraryStore`.
 - Refusals (`DeviceAPIError.refused`) show each problem's `message` in an alert. The app has no "fix" UI; the cook changes the input.
+
+## Sample library ("Umschauen", `Sample/`)
+
+Sippet is by invitation (account rule 7), so App Review and anyone curious get in without an account: the sign-in screen offers "Umschauen".
+
+```text
+AppModel.lookAround()  → sample = SampleLibrary(), phase .lookingAround; the screens read model.store, now the sample's
+SampleLibrary          a LibraryStore in a temporary file, filled with SampleRecipes; library.json is never touched
+├─ edit / trash / restore     applied on the device (the server's rules without refusals), as a change by this device
+├─ simulateClaude()           toolbar "Claude simulieren": the next of four changes, by Claude:
+│                             adds Kürbissuppe (tagged vegan) · revises Zupfkuchen (150 g Zucker) · files three recipes
+│                             in Weihnachten · tags the quick ones schnell; then starts over
+└─ every change goes through LibraryStore.apply as a ChangesAfter, so lists animate and the banner says
+   "Claude hat Zupfkuchen überarbeitet" exactly as with a real library
+Settings → "Anmelden" → leaveSampleLibrary(): the sample is dropped, SignInScreen
+```
+
+- Debug: `-SippetDemo` opens the sample library at launch without its controls, for screenshots; `-SippetLookAround` with them; `-SippetClaude <n>` presses "Claude simulieren" n times.
 
 ## Table (cooking rule 1, `SippetCore/Cooking/RecipeTable.swift`, `Recipe/RecipeTableScreen.swift`)
 
@@ -363,11 +396,12 @@ search          "zucker" finds Puderzucker; "rühr" finds verrühren; "Kase" fin
 LibraryStore    library.json round-trips; library excludes trash; trash sorted by purgeAt
 SyncEngine      (URLProtocol stub)
   no seq → getLibrary, seq stored                                                     (sync 6)
-  seq 41 → changes → Zupfkuchen replaced, purged removed, notice "Claude hat 4 Rezepte geändert"   (sync 2, 4)
+  seq 41 → changes → Zupfkuchen replaced, purged removed, notice Claude · 4 recipes · revised   (sync 2, 4)
   409 → getLibrary                                                                    (sync 6)
   {"seq": 45} twice while a catch-up runs → exactly one more catch-up
   401 → one refresh, retried; refresh 400 → signedOut, library.json kept
-  own change (by this device) → no notice
+  own change (by this device) → no notice; a notice is by whoever changed last, the trash never
+  410 → signedOut .accountDeleted, library.json and the refresh token gone; the live socket's 4410 too   (account 9)
 SignIn          authorizationURL has S256 challenge and state; exchange refuses a wrong state
 ```
 

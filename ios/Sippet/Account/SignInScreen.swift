@@ -5,6 +5,7 @@ import SwiftUI
 struct SignInScreen: View {
     let model: AppModel
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+    @Environment(\.openURL) private var openURL
     @State private var isSigningIn = false
     @State private var error: String?
 
@@ -19,6 +20,11 @@ struct SignInScreen: View {
             Text("Your recipes, offline in the kitchen.")
                 .foregroundStyle(.secondary)
             Spacer()
+            if model.isAccountDeleted {
+                Label("Your account is deleted.", systemImage: "checkmark.circle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
             if let error {
                 Text(error).font(.callout).foregroundStyle(.red).multilineTextAlignment(.center)
             }
@@ -33,6 +39,20 @@ struct SignInScreen: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .disabled(isSigningIn)
+            // Sippet is by invitation (account rule 7): anyone can look around in sample recipes first.
+            Button {
+                model.lookAround()
+            } label: {
+                Text("Look around").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            Text("Sippet is by invitation. Look around in sample recipes and see Claude at work.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("Privacy") { openURL(AppConfig.privacyURL) }
+                .font(.footnote)
         }
         .padding(24)
         .frame(maxWidth: 420)
@@ -46,7 +66,7 @@ struct SignInScreen: View {
         do {
             let attempt = try await model.beginSignIn()
             let callback = try await webAuthenticationSession.authenticate(
-                using: attempt.url, callback: .customScheme("de.bastelboxx.sippet"),
+                using: attempt.url, callback: .customScheme(AppConfig.callbackScheme),
                 preferredBrowserSession: .shared, additionalHeaderFields: [:])
             try await model.finishSignIn(attempt, callback: callback)
         } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {

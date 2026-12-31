@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SippetCore
 import SwiftUI
 
@@ -5,6 +6,8 @@ struct SettingsScreen: View {
     let model: AppModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+    @State private var confirmDelete = false
     @AppStorage(MeasurementSystem.defaultsKey) private var units = MeasurementSystem.asWritten
     @AppStorage(DeviceName.defaultsKey) private var deviceName = ""
     @State private var confirmSignOut = false
@@ -28,13 +31,30 @@ struct SettingsScreen: View {
                 } footer: {
                     Text("Shown in the change history, so you can tell your devices apart.")
                 }
+                if model.sample != nil {
+                    Section {
+                        Button("Sign in", systemImage: "person.crop.circle") {
+                            dismiss()
+                            model.leaveSampleLibrary()
+                        }
+                    } footer: {
+                        Text("These are sample recipes. Sign in to cook from your own.")
+                    }
+                } else {
+                    Section {
+                        Button("Manage account", systemImage: "person.crop.circle") { openURL(AppConfig.accountURL) }
+                        Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                            confirmSignOut = true
+                        }
+                    }
+                    Section {
+                        Button("Delete account…", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                    } footer: {
+                        Text("Deletes your recipes, tags, collections, passkeys and connections at once, everywhere.")
+                    }
+                }
                 Section {
-                    Button("Manage account", systemImage: "person.crop.circle") {
-                        openURL(AppConfig.serverURL.appending(path: "account"))
-                    }
-                    Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                        confirmSignOut = true
-                    }
+                    Button("Privacy", systemImage: "hand.raised") { openURL(AppConfig.privacyURL) }
                 }
             }
             .navigationTitle("Settings")
@@ -48,7 +68,26 @@ struct SettingsScreen: View {
             } message: {
                 Text("The library on this device is deleted. Your account and recipes stay.")
             }
+            .confirmationDialog("Delete your account?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Continue with passkey", role: .destructive) { Task { await deleteAccount() } }
+            } message: {
+                Text("Everything is gone at once, for Claude and on all your devices. This can't be undone.")
+            }
         }
+    }
+
+    // MARK: delete account (account rule 9)
+
+    /// The account page confirms with a passkey and deletes; its last step returns here, and this device forgets
+    /// its copy. Cancelling the sheet changes nothing.
+    private func deleteAccount() async {
+        guard let callback = try? await webAuthenticationSession.authenticate(
+            using: AppConfig.deleteAccountURL, callback: .customScheme(AppConfig.callbackScheme),
+            preferredBrowserSession: .shared, additionalHeaderFields: [:]),
+            callback.path == AppConfig.accountDeletedCallbackPath
+        else { return }
+        dismiss()
+        await model.forgetAccount()
     }
 
     // MARK: colour

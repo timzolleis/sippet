@@ -18,6 +18,7 @@ struct RecipeList: View {
     /// The dragged order, kept on screen until a catch-up brings the server's order.
     @State private var pendingOrder: [String]?
     @Environment(LibraryNavigation.self) private var navigation
+    @Environment(\.openURL) private var openURL
 
     private var store: LibraryStore { model.store }
 
@@ -203,9 +204,14 @@ struct RecipeList: View {
         } else {
             switch item {
             case .all, .trash:
-                ContentUnavailableView(
-                    "No recipes yet", systemImage: "book.closed",
-                    description: Text("Ask Claude to save a recipe; it shows up here."))
+                ContentUnavailableView {
+                    Label("No recipes yet", systemImage: "book.closed")
+                } description: {
+                    Text("Connect Claude, then ask it to save a recipe. It shows up here.")
+                } actions: {
+                    Button("Connect Claude") { openURL(AppConfig.accountURL) }
+                        .buttonStyle(.borderedProminent)
+                }
             case .collection(let name):
                 ContentUnavailableView {
                     Label { Text("Nothing in \(name) yet") } icon: { Image(systemName: "folder") }

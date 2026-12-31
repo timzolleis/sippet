@@ -1,13 +1,8 @@
-#if DEBUG
 import Foundation
 import SippetCore
 
-/// Launch argument `-SippetDemo`: a made-up library, no sign-in, no server, kept in demo-library.json.
-/// Add `-SippetOffline` to show the offline state. Screenshots only.
-enum DemoLibrary {
-    static var isOn: Bool { ProcessInfo.processInfo.arguments.contains("-SippetDemo") }
-    static var isOffline: Bool { ProcessInfo.processInfo.arguments.contains("-SippetOffline") }
-
+/// The recipes of "Look around" (ios.md Sample library): made up, in German like the author's own library.
+enum SampleRecipes {
     static var library: LibraryAtChange {
         let recipes = [decode(zupfkuchen), decode(spaghetti), pizza] + simple
         return LibraryAtChange(seq: 1, recipes: recipes, organization: LibraryOrganization(
@@ -27,9 +22,17 @@ enum DemoLibrary {
             ]))
     }
 
+    /// The JSON is the golden Zupfkuchen and a plain recipe, fixed at build time; a test would catch a broken one first.
     private static func decode(_ json: String) -> DeviceRecipe {
-        try! SippetJSON.decoder().decode(DeviceRecipe.self, from: Data(json.utf8))
+        do { return try SippetJSON.decoder().decode(DeviceRecipe.self, from: Data(json.utf8)) } catch {
+            preconditionFailure("a sample recipe doesn't decode: \(error)")
+        }
     }
+
+    /// What Claude adds when the cook taps "Simulate Claude" (SampleLibrary).
+    static let kuerbissuppe = recipe("rcp_kuerbissuppe", "Kürbissuppe mit Ingwer", minutes: 40, ingredients: [
+        ("Hokkaido-Kürbis", 1000, .g), ("Ingwer", 20, .g), ("Kokosmilch", 400, .ml), ("Gemüsebrühe", 500, .ml),
+    ], steps: ["Kürbis und Ingwer würfeln und in der Brühe weich kochen.", "Kokosmilch dazugeben und fein pürieren."])
 
     private static func recipe(
         _ id: String, _ title: String, minutes: Double?, serves: Double = 4, trashed: Bool = false,
@@ -672,4 +675,3 @@ enum DemoLibrary {
 }
 """#
 }
-#endif
