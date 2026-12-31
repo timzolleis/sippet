@@ -80,3 +80,31 @@ private func library(seq: Int = 5) -> LibraryAtChange {
     try store.reset()
     #expect(!FileManager.default.fileExists(atPath: file.path) && store.recipes.isEmpty && store.seq == nil)
 }
+
+@MainActor @Test func aCatchUpShowsAtOnceInListsTagsAndSearch() throws {
+    let store = LibraryStore(file: tempFile())
+    try store.replace(with: library())
+    var renamed = recipe("a", title: "Birnenkuchen")
+    renamed.revision = 2
+    var trashed = recipe("z", title: "Zupfkuchen")
+    trashed.trashedAt = Date(timeIntervalSince1970: 10)
+    trashed.purgeAt = Date(timeIntervalSince1970: 1000)
+    try store.apply(ChangesAfter(
+        seq: 6, changes: [], recipes: [renamed, trashed], purgedRecipeIds: [],
+        organization: LibraryOrganization(tags: [TagView(name: "Herbst", recipeIds: ["a"])])))
+    #expect(store.library.map(\.title) == ["Birnenkuchen"])
+    #expect(store.trash.map(\.id) == ["z", "t1", "t2"])
+    #expect(store.tags(of: "a") == ["Herbst"])
+    #expect(store.tags(of: "z").isEmpty)
+    #expect(store.search("birne", in: store.library).map(\.id) == ["a"])
+    #expect(store.search("apfel", in: store.library).isEmpty)
+}
+
+@MainActor @Test func aStoreLoadedFromTheFileListsAndSearchesAtOnce() throws {
+    let file = tempFile()
+    try LibraryStore(file: file).replace(with: library())
+    let again = LibraryStore(file: file)
+    #expect(again.library.map(\.title) == ["Apfelkuchen", "Zupfkuchen"])
+    #expect(again.tags(of: "a") == ["Kuchen"])
+    #expect(again.search("zupf", in: again.library).map(\.id) == ["z"])
+}
