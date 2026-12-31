@@ -80,6 +80,7 @@ Worker
 └─ (rest unchanged, hosting.md)
 
 CookLibrary.fetch(request)
+├─ account deleted (tombstone) → /api/device/* 410, /mcp 401                    (account rule 9)
 ├─ isRefused({ connection, issuedAt }) → 401                                    (unchanged: disconnects)
 ├─ /mcp                                 → mcp handler
 ├─ /api/device/live + Upgrade           → acceptLive
@@ -251,6 +252,7 @@ edge
   no x-device-id                                                         → 400 DeviceUnknownHttpError
   Claude's token on /api/device/library (account 6)                      → 401 (Worker)
   device token after "Sippet app" was disconnected (account 8)           → 401 (CookLibrary.isRefused)
+  device token after the account was deleted (account 9)                 → 410: the device forgets its copy and signs out
 
 live (scripts/verify-device.ts against pnpm dev; WebSocketPair isn't in node)
   socket open, Claude adds a recipe (sync 3)                             → {"seq": n+1} within a second

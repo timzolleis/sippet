@@ -29,11 +29,36 @@ export interface CookLibraryRpc {
   readonly disconnectClient: (input: { readonly clientId: string; readonly at: number }) => Effect.Effect<void, never, RuntimeContext>
   // Connections that are currently open: never disconnected, or connected again after the last disconnect.
   readonly listConnections: () => Effect.Effect<ReadonlyArray<Connection>, never, RuntimeContext>
+  // account rule 9: everything this cook stored is gone at once. Only a tombstone stays, so a token issued before
+  // the deletion is refused instead of starting an empty library. Idempotent.
+  readonly deleteLibrary: () => Effect.Effect<void, never, RuntimeContext>
 }
 
 export class CookLibrary extends Cloudflare.DurableObject<CookLibrary, CookLibraryRpc>()("CookLibrary") {}
 
 const unauthorized = () => HttpServerResponse.text("unauthorized", { status: 401 })
+
+// The device tells "account deleted" from "signed out": it forgets its copy of the library (device-api.md Errors).
+const accountDeleted = () => HttpServerResponse.text("account deleted", { status: 410 })
+
+// The tombstone, in the object's synchronous KV. No recipe, name or address: only when.
+const deletedAtKey = "accountDeletedAt"
+
+// A deleted cook's object: every request is refused, every command does nothing.
+const deletedLibrary = {
+  connectClient: () => Effect.void,
+  disconnectClient: () => Effect.void,
+  listConnections: () => Effect.succeed([]),
+  deleteLibrary: () => Effect.void,
+  fetch: Effect.gen(function* () {
+    const request = yield* HttpServerRequest
+    const { pathname } = new URL(request.url, "http://cook-library")
+
+    return pathname.startsWith("/api/device/") ? accountDeleted() : unauthorized()
+  }),
+  webSocketMessage: () => Effect.void,
+  webSocketClose: () => Effect.void,
+}
 
 export default CookLibrary.make(
   Effect.gen(function* () {
@@ -43,6 +68,11 @@ export default CookLibrary.make(
     return Effect.gen(function* () {
       const storage = state.raw.storage
       const sql = storage.sql
+
+      if (storage.kv.get(deletedAtKey) !== undefined) return deletedLibrary
+
+      // Set by deleteLibrary, for the rest of this instance's life; the next instance reads the tombstone.
+      let deleted = false
 
       adoptDrizzle045History({ storage, migrations })
       yield* migrations.apply().pipe(Effect.orDie)
@@ -128,7 +158,19 @@ export default CookLibrary.make(
               .map((row) => ({ clientId: row.client_id, name: row.name, connectedAt: row.connected_at }))
           ),
 
+        deleteLibrary: () =>
+          Effect.gen(function* () {
+            if (deleted) return
+            deleted = true
+            yield* purge.cancel(purgeJobId).pipe(Effect.orDie)
+            yield* closeLive({ state })
+            yield* Effect.promise(() => storage.deleteAll())
+            yield* Effect.promise(() => storage.deleteAlarm()) // deleteAll leaves the alarm
+            storage.kv.put(deletedAtKey, Date.now())
+          }),
+
         fetch: Effect.gen(function* () {
+          if (deleted) return yield* deletedLibrary.fetch
           const request = yield* HttpServerRequest
           const connection = request.headers["sippet-connection"]
           const issuedAt = Number(request.headers["sippet-issued-at"])

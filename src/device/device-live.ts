@@ -31,7 +31,8 @@ export const broadcastChange = ({ state, seq, now }: { readonly state: CookState
     }
   })
 
-export const closeLive = ({ state, connection }: { readonly state: CookState; readonly connection: string }): Effect.Effect<void, never, RuntimeContext> =>
+// One connection's sockets, or every socket when the account is deleted.
+export const closeLive = ({ state, connection }: { readonly state: CookState; readonly connection?: string }): Effect.Effect<void, never, RuntimeContext> =>
   Effect.gen(function* () {
     for (const socket of yield* state.getWebSockets(connection)) {
       yield* socket.close(liveClosedCode, "disconnected").pipe(Effect.catchCause(() => Effect.void)) // already closed

@@ -21,12 +21,14 @@ Worker (10 ms CPU)
 ├─ /.well-known/oauth-authorization-server Better Auth
 ├─ /api/auth/*                            Better Auth: passkey, oauth2 authorize/token/register, jwks
 ├─ /api/invitation                       invitation name for /join (account-ui.md)
+├─ /api/account/delete                    delete the cook: CookLibrary.deleteLibrary, then every D1 row (account rule 9)
 ├─ /api/device/*                          the app's API ([device-api.md](device-api.md))
-└─ /join  /connect  /account              static files, no Worker run ([account-ui.md](account-ui.md))
+└─ /join  /connect  /account  /privacy    static files, no Worker run ([account-ui.md](account-ui.md))
 
 CookLibrary (one per cook, 30 s CPU)
 ├─ fetch          connection check → /api/device/live upgrade | device HttpApi | MCP server (McpServer.layerHttp), each via HttpRouter.toHttpEffect
 ├─ connectClient / disconnectClient / listConnections   Effect RPC from the Worker (account rules 4, 5)
+├─ deleteLibrary  Effect RPC: wipe the object, leave a tombstone (account rule 9)
 └─ purge          durable callback: the trash purge (Alchemy.makeCallback)
 ```
 
@@ -132,9 +134,28 @@ refuseLastPasskey          before /passkey/delete-passkey: count(passkey where u
 
 - An access token stays valid for up to an hour after a disconnect. The DO closes that gap itself: it refuses a token whose `iat` is before that connection's `disconnected_at`. So "Claude's next request is refused" holds without a D1 read on every request.
 
+### Deleting an account (account rule 9)
+
+```text
+POST /api/account/delete   session cookie, Origin = PUBLIC_URL (else 403)
+├─ no session, or session.createdAt older than 5 min → 401 "sign in again"   the page signs in with a passkey, asks once more
+├─ CookLibrary.getByName(cook).deleteLibrary()
+│    cancel the purge job, close every live socket, storage.deleteAll(), deleteAlarm() (deleteAll leaves it),
+│    kv.put("accountDeletedAt", now); this instance answers as deleted from now on
+├─ deleteCook: one D1 batch (a transaction) deleting the cook's rows from invitation, oauthAccessToken,
+│    oauthRefreshToken, oauthConsent, oauthClient, passkey, session, account, then user
+└─ 204
+CookLibrary with the tombstone (any instance, later): migrations never run; /api/device/* → 410, /mcp → 401, RPCs do nothing
+```
+
+- Library first: if D1 then fails, the cook is still signed in and can try again. The other order would leave a library nobody can reach or delete.
+- The tombstone holds only a time. Without it, an access token from before the deletion (valid up to an hour) would reach the object, run the migrations and start an empty library for a cook who no longer exists.
+- Children before `user`, explicitly, so it holds whether or not D1 enforces the `on delete cascade` foreign keys. The invitation is deleted rather than set null: it holds the name and e-mail.
+- `scripts/verify-account-deletion.ts` checks it against `pnpm dev`: every table, the object's file (only `_cf_KV` with the tombstone), and every token.
+
 ### Pages
 
-`/join`, `/connect`, `/account`: see [account-ui.md](account-ui.md).
+`/join`, `/connect`, `/account`, `/privacy`: see [account-ui.md](account-ui.md).
 
 ## Token check (`src/worker.ts`, Effect)
 
