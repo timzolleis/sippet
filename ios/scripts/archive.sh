@@ -42,9 +42,9 @@ PLIST
 echo "Sippet build $BUILD → $OUT"
 xcodebuild archive -project ios/Sippet.xcodeproj -scheme Sippet -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$OUT/Sippet.xcarchive" \
-  CURRENT_PROJECT_VERSION="$BUILD" -allowProvisioningUpdates "${AUTH[@]}" -quiet
+  CURRENT_PROJECT_VERSION="$BUILD" -allowProvisioningUpdates ${AUTH[@]+"${AUTH[@]}"} -quiet
 
 xcodebuild -exportArchive -archivePath "$OUT/Sippet.xcarchive" -exportPath "$OUT" \
-  -exportOptionsPlist "$OUT/ExportOptions.plist" -allowProvisioningUpdates "${AUTH[@]}" -quiet
+  -exportOptionsPlist "$OUT/ExportOptions.plist" -allowProvisioningUpdates ${AUTH[@]+"${AUTH[@]}"} -quiet
 
 [[ $DESTINATION == upload ]] && echo "Uploaded build $BUILD." || echo "Exported $OUT/Sippet.ipa (build $BUILD)."
