@@ -18,7 +18,7 @@ const theme = (): Plugin => ({
   load: (id) => (id === themeId ? themeCss() : undefined),
 })
 
-// Three static pages served as assets; the Worker only answers /api, /mcp and /.well-known.
+// Four static pages served as assets; the Worker only answers /api, /mcp and /.well-known.
 export default defineConfig({
   root: web,
   plugins: [theme(), tailwindcss(), react()],
@@ -31,6 +31,7 @@ export default defineConfig({
         join: `${web}/join.html`,
         connect: `${web}/connect.html`,
         account: `${web}/account.html`,
+        privacy: `${web}/privacy.html`,
       },
     },
   },

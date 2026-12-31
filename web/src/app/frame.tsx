@@ -8,7 +8,7 @@ import { LocaleProvider } from "~/components/ui/locale"
 import { ToastProvider } from "~/components/ui/toast"
 import { cn } from "~/lib/utils"
 
-import { labels, lang, locale } from "./strings"
+import { labels, lang, locale, T } from "./strings"
 
 /** Renders a page into `#root` with the providers every page needs. */
 export function mount(page: ReactNode): void {
@@ -50,7 +50,12 @@ export function Frame({ width, actions, children }: { width: "narrow" | "wide"; 
         <Wordmark />
         {actions}
       </header>
-      <main className={cn("mx-auto flex w-full flex-col gap-page px-5 pt-8 pb-28 sm:pt-16", column)}>{children}</main>
+      <main className={cn("mx-auto flex w-full flex-col gap-page px-5 pt-8 pb-16 sm:pt-16", column)}>{children}</main>
+      <footer className={cn("mx-auto mt-auto w-full px-5 pb-12", column)}>
+        <a href="/privacy" className="text-caption text-muted-foreground underline-offset-4 hover:underline">
+          {T.privacy}
+        </a>
+      </footer>
     </div>
   )
 }

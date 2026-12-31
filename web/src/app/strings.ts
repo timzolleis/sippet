@@ -59,6 +59,16 @@ const de = {
   added: "Passkey hinzugefügt",
   signOut: "Abmelden",
   close: "Schließen",
+  deleteTitle: "Konto löschen",
+  deleteHelp: "Löscht sofort alle deine Rezepte, Tags, Sammlungen, Passkeys und Verbindungen.",
+  deleteAction: "Konto löschen…",
+  deleteAsk: "Dein Konto löschen?",
+  deleteAskBody: "Alles ist sofort weg, auch für Claude und auf deinen Geräten. Das lässt sich nicht rückgängig machen.",
+  deleteConfirm: "Endgültig löschen",
+  deletedTitle: "Dein Konto ist gelöscht",
+  deletedBody: "Deine Rezepte und alles andere sind weg. Danke, dass du mit Sippet gekocht hast.",
+  backToApp: "Zurück zur App",
+  privacy: "Datenschutz",
 }
 
 type Strings = typeof de
@@ -116,6 +126,16 @@ const en: Strings = {
   added: "Passkey added",
   signOut: "Sign out",
   close: "Close",
+  deleteTitle: "Delete account",
+  deleteHelp: "Deletes all your recipes, tags, collections, passkeys and connections at once.",
+  deleteAction: "Delete account…",
+  deleteAsk: "Delete your account?",
+  deleteAskBody: "Everything is gone at once, for Claude and on your devices too. This can’t be undone.",
+  deleteConfirm: "Delete for good",
+  deletedTitle: "Your account is deleted",
+  deletedBody: "Your recipes and everything else are gone. Thanks for cooking with Sippet.",
+  backToApp: "Back to the app",
+  privacy: "Privacy",
 }
 
 export const T: Strings = lang === "de" ? de : en

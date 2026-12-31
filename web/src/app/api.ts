@@ -150,3 +150,16 @@ export const renamePasskey = async (id: string, name: string): Promise<void> => 
 export const removePasskey = async (id: string): Promise<void> => {
   await post("/auth/passkey/delete-passkey", { id })
 }
+
+/**
+ * account rule 9. The Worker wants a passkey sign-in from the last 5 minutes: on 401 this signs in and asks once more.
+ */
+export const deleteAccount = async (): Promise<void> => {
+  try {
+    await post("/account/delete")
+  } catch (cause) {
+    if (!(cause instanceof RequestFailed) || cause.status !== 401) throw cause
+    await signInWithPasskey()
+    await post("/account/delete")
+  }
+}
