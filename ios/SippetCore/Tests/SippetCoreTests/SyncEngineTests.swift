@@ -81,7 +81,7 @@ private let startLibrary = LibraryAtChange(seq: 41, recipes: [recipe("z", title:
     h.engine.start()
     #expect(await waitUntil { h.store.seq == 45 })
     #expect(h.store.recipes["z"]?.revision == 3 && h.store.recipes["old"] == nil)
-    #expect(h.engine.lastNotice?.text == "Claude hat 4 Rezepte geändert")
+    #expect(h.engine.lastNotice == ChangeNotice(seq: 45, author: "Claude", recipeIds: ["a", "b", "z", "c"], isRevision: true))
     #expect(h.requests.with { $0.first!.url?.query } == "after=41")
     h.engine.stop()
 }
@@ -91,7 +91,7 @@ private let startLibrary = LibraryAtChange(seq: 41, recipes: [recipe("z", title:
     let h = try await Harness(host: "one.test", seq: startLibrary) { _, _ in ok(answer) }
     h.engine.start()
     #expect(await waitUntil { h.store.seq == 42 })
-    #expect(h.engine.lastNotice?.text == "Claude hat Zupfkuchen überarbeitet")
+    #expect(h.engine.lastNotice == ChangeNotice(seq: 42, author: "Claude", recipeIds: ["z"], isRevision: true))
     h.engine.stop()
 }
 
@@ -171,10 +171,40 @@ private let startLibrary = LibraryAtChange(seq: 41, recipes: [recipe("z", title:
         request.url?.path == "/token" ? (400, Data(#"{"error":"invalid_grant"}"#.utf8)) : (401, Data())
     }
     h.engine.start()
-    #expect(await waitUntil { h.engine.isSignedOut })
+    #expect(await waitUntil { h.engine.signedOut == .refreshFailed })
     #expect(FileManager.default.fileExists(atPath: h.file.path))
     #expect(LibraryStore(file: h.file).seq == 41)
     await #expect(throws: DeviceAPIError.signedOut) { _ = try await h.api.getLibrary() }
+}
+
+@MainActor @Test func aDeletedAccountForgetsTheLibraryAndTheSignIn() async throws {
+    let h = try await Harness(host: "deleted.test", seq: startLibrary) { _, _ in (410, Data("account deleted".utf8)) }
+    h.engine.start()
+    #expect(await waitUntil { h.engine.signedOut == .accountDeleted })
+    #expect(h.store.seq == nil && h.store.recipes.isEmpty)
+    #expect(LibraryStore(file: h.file).seq == nil)
+    #expect(try await h.tokens.refreshToken() == nil)
+}
+
+@MainActor @Test func aDeletedAccountClosesTheLiveSocket() async throws {
+    let empty = ChangesAfter(seq: 41, changes: [], recipes: [], purgedRecipeIds: [], organization: LibraryOrganization())
+    let h = try await Harness(host: "deletedlive.test", seq: startLibrary) { _, _ in ok(empty) }
+    h.engine.start()
+    #expect(await waitUntil { h.engine.state == .live })
+    h.live.finish(throwing: LiveError.accountDeleted)
+    #expect(await waitUntil { h.engine.signedOut == .accountDeleted })
+    #expect(h.store.recipes.isEmpty)
+}
+
+@Test func aNoticeIsByWhoeverChangedLast() {
+    let iPad = ChangeAuthor(kind: .device, name: "iPad")
+    let changes = [
+        change(1, ["a"]), change(2, by: iPad, kind: .libraryChanged, ["b"]), change(3, by: iPad, kind: .recipesTrashed, ["c", "b"]),
+        change(4, by: ChangeAuthor(kind: .trash, name: "Papierkorb"), kind: .recipesPurged, ["d"]),
+    ]
+    #expect(ChangeNotice(changes, ownDevice: "iPhone") == ChangeNotice(seq: 3, author: "iPad", recipeIds: ["b", "c"], isRevision: false))
+    #expect(ChangeNotice(changes, ownDevice: "iPad") == ChangeNotice(seq: 1, author: "Claude", recipeIds: ["a"], isRevision: true))
+    #expect(ChangeNotice([change(5, by: iPad, kind: .libraryChanged, [])], ownDevice: "iPhone")?.recipeIds == [])
 }
 
 @MainActor @Test func errorsMapToDeviceAPIError() async throws {

@@ -25,8 +25,9 @@ final class AppModel {
         self.store = store
     }
 
-    /// Signed out as soon as the sync engine's refresh fails: SignInScreen, library.json kept (account rule 8).
-    var phase: Phase { sync?.isSignedOut == true ? .signedOut : session }
+    /// Signed out as soon as the sync engine is: a failed refresh keeps library.json (account rule 8), a deleted
+    /// account has already forgotten it (account rule 9).
+    var phase: Phase { sync?.signedOut != nil ? .signedOut : session }
 
     var isOffline: Bool {
         #if DEBUG
@@ -126,6 +127,17 @@ final class AppModel {
         session = .signedOut
     }
 
+    /// The account is gone (deleted here or elsewhere): forget the library and the sign-in on this device.
+    func forgetAccount() async {
+        sync?.stop()
+        try? store.reset()
+        await api?.forgetSignIn()
+        try? await tokens.clear()
+        disconnect()
+        signIn = nil
+        session = .signedOut
+    }
+
     // MARK: writes. The store changes only through catch-up (ios.md Sync).
 
     @discardableResult
@@ -162,6 +174,8 @@ final class AppModel {
             case .signedOut:
                 disconnect()
                 session = .signedOut
+            case .accountDeleted:
+                await forgetAccount()
             case .notFound:
                 alertMessage = String(localized: "This recipe is gone.")
             case .changesNotReached, .server:

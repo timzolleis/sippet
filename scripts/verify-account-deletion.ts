@@ -66,6 +66,17 @@ const { oauthAccessToken: _jwts, ...stored } = rowsOf(cook.cookId) // access tok
 
 check("D1 has the cook's user, session, passkey, invitation, consents and refresh tokens", Object.values(stored).every((n) => n > 0), stored)
 
+// The device listens live, as the app does while open; the deletion must close it with 4410, not 4401.
+const socket = await new Promise<WebSocket>((resolve, reject) => {
+  // SAFETY: Node's WebSocket (undici) takes {headers} as its second argument; the DOM typings don't know it.
+  const opening = new WebSocket(`${origin.replace(/^http/, "ws")}/api/device/live`, { headers: deviceHeaders(phone.token) } as never)
+
+  opening.addEventListener("open", () => resolve(opening))
+  opening.addEventListener("error", () => reject(new Error("the live socket didn't open")))
+})
+
+const closed = new Promise<number>((resolve) => socket.addEventListener("close", (event) => resolve(event.code)))
+
 step("refusals")
 
 check("no session → 401", (await fetch(`${origin}/api/account/delete`, { method: "POST", headers: { origin } })).status === 401)
@@ -96,6 +107,11 @@ step("delete")
 check("POST /api/account/delete → 204", (await cook.request(`/api/account/delete`, { method: "POST" })).status === 204)
 
 const after = rowsOf(cook.cookId)
+
+// Node's close event waits for the TCP close after the close frame, which local workerd takes 10–20 s to send.
+const closeCode = await Promise.race([closed, new Promise<number>((resolve) => setTimeout(() => resolve(0), 30_000))])
+
+check("the device's live socket is closed with 4410", closeCode === 4410, closeCode)
 
 check("no row in D1 names the cook", Object.values(after).every((n) => n === 0), after)
 

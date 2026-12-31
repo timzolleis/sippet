@@ -130,10 +130,11 @@ func ingredientGroups(_ recipe: DeviceRecipe, byStep: Bool) -> [IngredientGroup]
 actor DeviceAPI { getLibrary(), listChangesAfter(_:), editLibrary(_:), trashRecipes(_:), restoreRecipes(_:), liveURLRequest() }
 @MainActor @Observable final class SyncEngine {
   var state: SyncState                                   // .offline | .catchingUp | .live
-  var lastNotice: ChangeNotice?                          // sync rule 4, for the banner
+  var lastNotice: ChangeNotice?                          // sync rule 4, for the banner: seq, author, recipeIds, isRevision
+  var signedOut: SignedOut?                              // .refreshFailed (library kept) | .accountDeleted (library forgotten)
   func start(); func stop()                              // scene active / background
 }
-enum DeviceAPIError: Error { case signedOut, offline, refused([Problem]), notFound([String]), changesNotReached, server }
+enum DeviceAPIError: Error { case signedOut, offline, refused([Problem]), notFound([String]), changesNotReached, accountDeleted, server }
 
 // Auth
 struct SignIn { func authorizationURL() -> (URL, PKCEVerifier, state); func exchange(callback: URL, verifier:, state:) async throws }
@@ -176,14 +177,16 @@ start()                                           scene becomes active
 apply(ChangesAfter)
 ├─ upsert recipes, delete purgedRecipeIds, replace organization, seq = n
 ├─ write library.json atomically
-└─ lastNotice: the changes not made by this device, grouped by who:
-     one recipe   → "Claude hat Zupfkuchen überarbeitet"
-     several      → "Claude hat 4 Rezepte geändert"                    (sync rule 4)
+└─ lastNotice: ChangeNotice(changes, ownDevice:): the changes not made by this device, by whoever changed last;
+     the app words it in the device's language (sync rule 4):
+     one recipe   → "Claude hat Zupfkuchen überarbeitet" / "Claude revised Zupfkuchen"
+     several      → "Claude hat 4 Rezepte geändert" / "Claude changed 4 recipes"
 stop()                                            scene goes to background: close the socket
 ```
 
 - Every request sends `x-device-id` (a UUID created once and kept in the Keychain) and `x-device-name` (from Settings, percent-encoded UTF-8; the default is `UIDevice.current.model`: "iPhone" or "iPad").
 - 401 → refresh once, single flight, then retry once. If the refresh fails → `signedOut`: the app shows `SignInScreen` and keeps `library.json` until the cook signs in again or signs out.
+- 410, or the live socket closed with 4410 → the account was deleted (account rule 9): `signedOut = .accountDeleted`, the store is reset and the sign-in forgotten. A device whose access token has expired by then only sees its refresh fail, and keeps its copy until the cook signs out.
 - Writes return the server's answer, but the store changes only through catch-up. The device's own change arrives as `{"seq"}` like any other, so there's one path into the store.
 - Offline (sync rule 5): reads work. Write buttons are disabled with "Offline". Nothing is queued (later.md).
 

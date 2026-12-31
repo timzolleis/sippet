@@ -7,6 +7,9 @@ type CookState = Effect.Success<typeof Cloudflare.DurableObjectState>
 // Live change notices over hibernating WebSockets (specs/device-api.md Live). The message carries only `seq`; the device catches up through listChangesAfter.
 export const liveClosedCode = 4401
 
+// The account was deleted: the device forgets its copy instead of refreshing (account rule 9).
+export const liveAccountDeletedCode = 4410
+
 const Attachment = Schema.Struct({ expiresAt: Schema.Finite })
 const decodeAttachment = Schema.decodeUnknownOption(Attachment)
 
@@ -31,10 +34,12 @@ export const broadcastChange = ({ state, seq, now }: { readonly state: CookState
     }
   })
 
-// One connection's sockets, or every socket when the account is deleted.
+// A disconnected connection's sockets get 4401; when the account is deleted, every socket gets 4410.
 export const closeLive = ({ state, connection }: { readonly state: CookState; readonly connection?: string }): Effect.Effect<void, never, RuntimeContext> =>
   Effect.gen(function* () {
+    const [code, reason] = connection === undefined ? [liveAccountDeletedCode, "account deleted"] : [liveClosedCode, "disconnected"]
+
     for (const socket of yield* state.getWebSockets(connection)) {
-      yield* socket.close(liveClosedCode, "disconnected").pipe(Effect.catchCause(() => Effect.void)) // already closed
+      yield* socket.close(code, reason).pipe(Effect.catchCause(() => Effect.void)) // already closed
     }
   })
