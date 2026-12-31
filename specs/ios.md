@@ -30,11 +30,11 @@ Stories: [cooking](../stories/cooking.md), [sync](../stories/sync.md), [library]
 | A device loads the library, catches up, and hears about changes. | sync 1–4, 6 | `SyncEngine` |
 | A device reads, searches, and filters the library offline. | sync 5, cooking 9, library 13, 14 | `LibraryStore`, `LibraryScreen` |
 | The cook reads a recipe as a table. | cooking 1 | `recipeTable`, `RecipeTableScreen` (landscape) |
-| The cook reads a recipe as numbered steps, with its ingredients. | cooking 2, 3 | `RecipeScreen`, `FlowSteps`, `FlowIngredientList` |
-| The cook sees what to buy for a recipe. | cooking 3 | `RecipeScreen` |
+| The cook reads a recipe as numbered steps, with its ingredients. | cooking 2, 3 | `RecipeScreen`, `RecipeReading`, `FlowRail`, `FlowSteps`, `IngredientList` |
+| The cook sees what to buy for a recipe. | cooking 3 | `RecipeScreen`, `IngredientSheet` |
 | The cook cooks along in cook mode. | cooking 4, 5 | `CookModeScreen` |
 | The cook scales a recipe; reads it in other units or another language. | cooking 6–8 | `RecipeScreen` |
-| The cook tags recipes and orders collections. | library 1–12 | `TagsSheet`, `CollectionSheet`, `LibraryScreen` |
+| The cook tags recipes and orders collections. | library 1–12 | `MembershipSheet`, `Organizer`, `LibraryScreen` |
 | The cook moves recipes to the trash and restores them. | revising 6–10 | `LibraryScreen`, `TrashScreen` |
 
 ## Project
@@ -43,9 +43,14 @@ Stories: [cooking](../stories/cooking.md), [sync](../stories/sync.md), [library]
 ios/
 ├─ Sippet.xcodeproj            made once in Xcode, committed; synchronized folders, so new files don't touch project.pbxproj
 ├─ Sippet/                     the app target: SwiftUI only, no logic beyond view state
-│  ├─ SippetApp.swift
-│  ├─ Screens/                 one file per screen below
-│  ├─ CookTimers.swift          `CookTimers` protocol and `SystemCookTimers` (AlarmKit, notification fallback)
+│  ├─ App/                     SippetApp, AppModel (phase, connect, writes), AppConfig (server, language, library file)
+│  ├─ Library/                 LibraryScreen, LibraryNavigation, Organizer, sidebar, list, folders, MembershipSheet, trash
+│  ├─ Recipe/                  RecipeScreen, RecipeReading, RecipeHeader, IngredientList, FlowSteps, RecipeTableScreen
+│  ├─ Cook/                    CookModeScreen, CookPage, CookFlowStrip, TimerViews, CookTimers (AlarmKit, notification fallback)
+│  ├─ Art/                     RecipeArt (Metal), RecipeArtView, Theme
+│  ├─ Account/                 SignInScreen, SettingsScreen
+│  ├─ Components/              shared views and formatting: Format, Facts, Typography, Flow, Styles, Colors, Memo
+│  ├─ Debug/                   launch-argument scripts, fixtures, the demo library (DEBUG only)
 │  ├─ Localizable.xcstrings     de, en; "du" in German
 │  ├─ InfoPlist.xcstrings       NSAlarmKitUsageDescription, de and en
 │  └─ Info.plist               URL type de.bastelboxx.sippet; NSAppTransportSecurity.NSAllowsLocalNetworking; NSAlarmKitUsageDescription
@@ -55,7 +60,8 @@ ios/
    ├─ Sources/SippetCore/
    │  ├─ Model/                Codable mirrors of device-api.md's views
    │  ├─ Cooking/              the ported cooking math, amountText
-   │  ├─ Library/              LibraryStore, search, recipeMatchesFilter
+   │  ├─ Library/              LibraryStore (indexed once per change), search, recipeMatchesFilter
+   │  ├─ Reading/              lookups by key, FlowRail, takenParts, ingredient runs: what the screens read off a recipe
    │  ├─ Sync/                 DeviceAPI, SyncEngine
    │  └─ Auth/                 PKCE, token exchange and refresh, TokenStore (Keychain)
    └─ Tests/SippetCoreTests/   golden tests read ../../../test/golden/*.json via #filePath
@@ -101,11 +107,19 @@ func stepSentence(_ step: Step, in recipe: DeviceRecipe) -> String              
 func recipeMatchesFilter(_ recipe: DeviceRecipe, tags: [String], filter: RecipeFilter) -> Bool
 func amountText(_ amount: Amount, language: Language) -> String                        // Swift only, see below
 
+// Reading — Swift only: what the recipe page, table, and cook mode read off a recipe (golden-tested on the Zupfkuchen)
+extension DeviceRecipe { step(_:), ingredient(_:), portion(_:), sectionName(_:), equipmentName(_:), vesselName, ingredients(usedBy:) }
+extension Step { text, takenKeys, awaitedKeys }                    // text: the sentence, else the label
+struct FlowRail { rows, lanes, takesFrom, takenBy, waitsFor, waitedBy; init(_ recipe:)
+  func below(_:) -> [Int]; func reminders(at:) -> [Int]; func joins(_:) -> [Int]; func partName(_:in:) -> String? }
+func takenParts(_ step: Step, in recipe: DeviceRecipe) -> [TakenPart]                  // results and portions a step takes
+func ingredientGroups(_ recipe: DeviceRecipe, byStep: Bool) -> [IngredientGroup]       // sections → runs by the step that uses them
+
 // Library — the device's copy (sync rules 5, 6)
 @MainActor @Observable final class LibraryStore {
   private(set) var seq: Int?; recipes: [String: DeviceRecipe]; organization: LibraryOrganization
-  var library: [DeviceRecipe] { get }                    // not trashed, by title
-  var trash: [DeviceRecipe] { get }                      // by purgeAt
+  var library: [DeviceRecipe] { get }                    // not trashed, by title; computed once per change, like
+  var trash: [DeviceRecipe] { get }                      // by purgeAt;      tags and search text, not once per read
   func tags(of recipeId: String) -> [String]
   func search(_ text: String, in recipes: [DeviceRecipe]) -> [DeviceRecipe]   // cooking 9: every word in title, ingredients, or steps
   func recipes(inCollection: String) / recipes(matching: SmartCollectionView) / recipes(taggedWith: String) -> [DeviceRecipe]
@@ -189,7 +203,7 @@ Sign out (Settings): POST revocation_endpoint (refresh token, best effort), dele
 
 - Debug only: if the scheme environment has `SIPPET_REFRESH_TOKEN` and the Keychain has no token, it is stored. `pnpm device-token` prints one for `pnpm dev`. This is the way in when passkeys don't work in the Simulator (Verify 1).
 
-## Screens (`ios/Sippet/Screens/`)
+## Screens (`ios/Sippet/`, by feature folder)
 
 ```text
 SippetApp
@@ -203,8 +217,8 @@ SippetApp
    │              swipe → in den Papierkorb, Tags…; context menu → Tags…, Zu Sammlung…, aus der Sammlung entfernen (library 10)
    │              in a collection: EditButton reorders → reorder_collection with the full order (library 11)
    │              catch-ups, trashing, restoring, and moves slide rows in and out
-   ├─ TagsSheet          toggles per tag + new tag → one batch of tag/untag edits (library 1, 3–5)
-   ├─ CollectionSheet    toggles per collection + new collection → add_to_collection / remove_from_collection / create_collection
+   ├─ MembershipSheet    one sheet for Tags… and Zu Sammlung…: toggles per tag or collection + a new one, Save sends one batch
+   │                     tags → tag/untag (library 1, 3–5); collections → add_to_collection / remove_from_collection / create_collection
    ├─ TrashScreen        "wird am 24. Nov. gelöscht"; swipe → wiederherstellen (revising 7, 8)
    ├─ tag chips, collection rows and tiles: context menu → umbenennen, löschen (library 6, 8, 12); "name taken" shows the refusal's message
    └─ RecipeScreen                one scroll, no tab picker, no mode switch (see Look)
@@ -258,9 +272,10 @@ banner             SyncEngine.lastNotice, 4 s (sync 4); "Offline" pill while off
 - Look: like Crouton. Calm, typographic, much white space, content over chrome. Large titles; amounts bold. No grouped-list boxes on the recipe and cook mode: plain backgrounds, hairline dividers, generous line height. One accent (paprika, account-ui.md) for the primary action, step numbers, and checks. SF Symbols, Dynamic Type up to accessibility sizes, dark mode. Library, sidebar, sheets, and settings stay standard SwiftUI lists, given colour by the recipe art: art tiles, collection mosaics, tag chips.
 - Cook mode is for a phone propped on the counter at arm's length: the step text is the largest thing on screen, targets are at least 60 pt, and nothing needs precise taps.
 - Scaling and units are view state per recipe screen. The units default comes from Settings.
+- A scroll never recomputes the recipe: `RecipeReading` (scaled recipe, rail, ingredient groups) is memoized by recipe id, revision, yield, and units; the table's layout by reading, width, and text size. Library lists come precomputed from `LibraryStore`.
 - Refusals (`DeviceAPIError.refused`) show each problem's `message` in an alert. The app has no "fix" UI; the cook changes the input.
 
-## Table (cooking rule 1, `SippetCore/Cooking/RecipeTable.swift`, `Screens/RecipeTableScreen.swift`)
+## Table (cooking rule 1, `SippetCore/Cooking/RecipeTable.swift`, `Recipe/RecipeTableScreen.swift`)
 
 The [Zupfkuchen-Ablauf](../stories/zupfkuchen-table.png), drawn from the recipe's content and its flow (`step.flow`). Swift only: no other client draws it yet.
 
