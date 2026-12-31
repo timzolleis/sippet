@@ -80,6 +80,7 @@ Worker
 └─ (rest unchanged, hosting.md)
 
 CookLibrary.fetch(request)
+├─ account deleted (tombstone) → /api/device/* 410, /mcp 401                    (account rule 9)
 ├─ isRefused({ connection, issuedAt }) → 401                                    (unchanged: disconnects)
 ├─ /mcp                                 → mcp handler
 ├─ /api/device/live + Upgrade           → acceptLive
@@ -189,6 +190,7 @@ webSocketMessage / webSocketClose    nothing to do
 - Hibernation API: an idle socket costs no DO duration. A broadcast after eviction finds the sockets through `getWebSockets`.
 - The message carries only `seq`. The device calls `listChangesAfter`, so the change log stays the one path that brings data (sync rule 2).
 - 4401 means "refresh the token and reconnect". A token that can't refresh means the device is signed out.
+- 4410 means the account was deleted (account rule 9): the device forgets its copy and its sign-in, like a 410 from any endpoint.
 - Rejected: pushing the change itself over the socket. That would be a second catch-up path that can drift from `listChangesAfter`.
 
 ## Modules
@@ -251,6 +253,7 @@ edge
   no x-device-id                                                         → 400 DeviceUnknownHttpError
   Claude's token on /api/device/library (account 6)                      → 401 (Worker)
   device token after "Sippet app" was disconnected (account 8)           → 401 (CookLibrary.isRefused)
+  device token after the account was deleted (account 9)                 → 410: the device forgets its copy and signs out
 
 live (scripts/verify-device.ts against pnpm dev; WebSocketPair isn't in node)
   socket open, Claude adds a recipe (sync 3)                             → {"seq": n+1} within a second

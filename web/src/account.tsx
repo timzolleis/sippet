@@ -1,4 +1,4 @@
-import { IconCloudOff, IconDots, IconKey, IconLogout, IconPencil, IconPlugConnected, IconPlus, IconTrash } from "@tabler/icons-react"
+import { IconCircleCheck, IconCloudOff, IconDots, IconKey, IconLogout, IconPencil, IconPlugConnected, IconPlus, IconTrash } from "@tabler/icons-react"
 import { useCallback, useEffect, useState, type FormEvent } from "react"
 
 import {
@@ -33,6 +33,7 @@ import { toast } from "~/components/ui/toast"
 
 import {
   currentUser,
+  deleteAccount,
   disconnect,
   isCancel,
   listConnections,
@@ -399,6 +400,76 @@ function Passkeys() {
   )
 }
 
+// ── Delete account (account rule 9) ─────────────────────────────────────────
+
+// The app opens `/account?delete=app`: the dialog opens by itself, and the end goes back to the app, which then
+// forgets its copy (ios.md Settings). `?delete` alone just opens the dialog.
+const deleteParam = new URLSearchParams(location.search).get("delete")
+const appCallback = "de.bastelboxx.sippet:/account-deleted"
+
+function DeleteAccount({ deleted }: { deleted: () => void }) {
+  const [open, setOpen] = useState(deleteParam !== null)
+  const [pending, setPending] = useState(false)
+
+  const confirm = async () => {
+    setPending(true)
+
+    try {
+      await deleteAccount()
+      setOpen(false)
+      deleted()
+    } catch (cause) {
+      if (!isCancel(cause)) toast.error(T.failed)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader
+        actions={
+          <AlertDialog open={open} onOpenChange={setOpen}>
+            <AlertDialogTrigger render={<Button intent="destructive" emphasis="subtle" size="sm" />}>{T.deleteAction}</AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{T.deleteAsk}</AlertDialogTitle>
+                <AlertDialogDescription>{T.deleteAskBody}</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>{T.cancel}</AlertDialogCancel>
+                <AlertDialogAction intent="destructive" isLoading={pending} onClick={() => void confirm()}>
+                  {T.deleteConfirm}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        }
+      >
+        <CardTitle>{T.deleteTitle}</CardTitle>
+        <CardDescription>{T.deleteHelp}</CardDescription>
+      </CardHeader>
+    </Card>
+  )
+}
+
+function Deleted({ fromApp }: { fromApp: boolean }) {
+  useEffect(() => {
+    if (fromApp) location.href = appCallback
+  }, [fromApp])
+
+  return (
+    <Frame width="narrow">
+      <Problem
+        icon={<IconCircleCheck />}
+        title={T.deletedTitle}
+        next={T.deletedBody}
+        action={fromApp ? <Button onClick={() => (location.href = appCallback)}>{T.backToApp}</Button> : undefined}
+      />
+    </Frame>
+  )
+}
+
 // ── Page ────────────────────────────────────────────────────────────────────
 
 function SignOut({ done }: { done: () => void }) {
@@ -430,6 +501,7 @@ type Session =
   | { readonly kind: "failed" }
   | { readonly kind: "out"; readonly focus: boolean }
   | { readonly kind: "in"; readonly focus: boolean }
+  | { readonly kind: "deleted" }
 
 function Account() {
   const [session, setSession] = useState<Session>({ kind: "loading" })
@@ -466,6 +538,8 @@ function Account() {
     )
   }
 
+  if (session.kind === "deleted") return <Deleted fromApp={deleteParam === "app"} />
+
   if (session.kind === "out") {
     return (
       <Frame width="narrow">
@@ -491,6 +565,7 @@ function Account() {
           <ConnectClaude />
           <Connections />
           <Passkeys />
+          <DeleteAccount deleted={() => setSession({ kind: "deleted" })} />
         </div>
       </FadeIn>
     </Frame>

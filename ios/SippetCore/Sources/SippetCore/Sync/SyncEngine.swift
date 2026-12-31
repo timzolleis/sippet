@@ -5,24 +5,45 @@ public enum SyncState: Sendable, Hashable {
     case offline, catchingUp, live
 }
 
-/// sync rule 4: what others changed, for the banner.
+/// sync rule 4: what others changed, for the banner. The app words it in the device's language:
+/// "Claude hat Zupfkuchen überarbeitet", "Claude changed 4 recipes".
 public struct ChangeNotice: Sendable, Hashable {
+    /// The newest change it reports, so two notices about the same recipe still differ.
+    public var seq: Int
     public var author: String
+    /// In the order they were changed, each once. Empty: the library itself (tags, collections).
     public var recipeIds: [String]
-    /// "Claude hat Zupfkuchen überarbeitet" / "Claude hat 4 Rezepte geändert"
-    public var text: String
+    /// Every reported change revised its recipes, rather than adding, trashing or filing them.
+    public var isRevision: Bool
 
-    public init(author: String, recipeIds: [String], text: String) {
+    public init(seq: Int, author: String, recipeIds: [String], isRevision: Bool) {
+        self.seq = seq
         self.author = author
         self.recipeIds = recipeIds
-        self.text = text
+        self.isRevision = isRevision
+    }
+
+    /// The changes not made by this device (`ownDevice`) nor by the trash, by whoever changed last; nil when none.
+    public init?(_ changes: [ChangeView], ownDevice: String) {
+        let others = changes.filter { $0.by.kind != .trash && !($0.by.kind == .device && $0.by.name == ownDevice) }
+        guard let newest = others.last else { return nil }
+        let theirs = others.filter { $0.by.name == newest.by.name }
+        var ids: [String] = []
+        for id in theirs.flatMap(\.recipeIds) where !ids.contains(id) { ids.append(id) }
+        self.init(seq: newest.seq, author: newest.by.name, recipeIds: ids, isRevision: theirs.allSatisfy { $0.kind == .recipeRevised })
     }
 }
 
 /// Opens the live socket; yields each `{"seq": n}`. Fails with `LiveError.tokenExpired` on close 4401 or a 401 upgrade.
 public typealias LiveConnector = @Sendable () async throws -> AsyncThrowingStream<Int, any Error>
 
-public enum LiveError: Error, Sendable { case tokenExpired, closed }
+public enum LiveError: Error, Sendable { case tokenExpired, accountDeleted, closed }
+
+/// Close codes of the live socket (device-api.md Live).
+enum LiveCloseCode {
+    static let tokenExpired = 4401
+    static let accountDeleted = 4410
+}
 
 /// The real socket: `URLSessionWebSocketTask` with an Authorization header (device-api.md Live).
 public func webSocketLive(api: DeviceAPI, session: URLSession = .shared) -> LiveConnector {
@@ -39,8 +60,13 @@ public func webSocketLive(api: DeviceAPI, session: URLSession = .shared) -> Live
                         if let seq = try? JSONDecoder().decode([String: Int].self, from: Data(text.utf8))["seq"] { continuation.yield(seq) }
                     }
                 } catch {
-                    let unauthorized = (task.response as? HTTPURLResponse)?.statusCode == 401
-                    continuation.finish(throwing: unauthorized || task.closeCode.rawValue == 4401 ? LiveError.tokenExpired : error)
+                    let status = (task.response as? HTTPURLResponse)?.statusCode
+                    let code = task.closeCode.rawValue
+                    if status == 410 || code == LiveCloseCode.accountDeleted {
+                        continuation.finish(throwing: LiveError.accountDeleted)
+                    } else {
+                        continuation.finish(throwing: status == 401 || code == LiveCloseCode.tokenExpired ? LiveError.tokenExpired : error)
+                    }
                 }
             }
             let keepAlive = Task {
@@ -62,8 +88,15 @@ public func webSocketLive(api: DeviceAPI, session: URLSession = .shared) -> Live
 public final class SyncEngine {
     public private(set) var state: SyncState = .offline
     public private(set) var lastNotice: ChangeNotice?
-    /// Set when a refresh failed: the app shows SignInScreen.
-    public private(set) var isSignedOut = false
+    /// Why this device is signed out; the app shows SignInScreen.
+    public private(set) var signedOut: SignedOut?
+
+    public enum SignedOut: Sendable, Hashable {
+        /// The refresh failed: the library stays on the device until the cook signs in or out (account rule 8).
+        case refreshFailed
+        /// The cook deleted the account: the library and the sign-in are gone from this device too (account rule 9).
+        case accountDeleted
+    }
 
     @ObservationIgnored private let api: DeviceAPI
     @ObservationIgnored private let store: LibraryStore
@@ -89,7 +122,7 @@ public final class SyncEngine {
     /// Scene active: catch up, then listen.
     public func start() {
         guard runTask == nil else { return }
-        isSignedOut = false
+        signedOut = nil
         runTask = Task { await run() }
     }
 
@@ -121,11 +154,14 @@ public final class SyncEngine {
                 for try await seq in stream { noticed(seq) }
                 throw LiveError.closed
             } catch DeviceAPIError.signedOut {
-                signOutDetected()
+                await signOutDetected(.refreshFailed)
+                return
+            } catch DeviceAPIError.accountDeleted, LiveError.accountDeleted {
+                await signOutDetected(.accountDeleted)
                 return
             } catch LiveError.tokenExpired {
                 do { try await api.refreshTokens() } catch DeviceAPIError.signedOut {
-                    signOutDetected()
+                    await signOutDetected(.refreshFailed)
                     return
                 } catch {}
             } catch is CancellationError {
@@ -138,8 +174,12 @@ public final class SyncEngine {
         }
     }
 
-    private func signOutDetected() {
-        isSignedOut = true
+    private func signOutDetected(_ reason: SignedOut) async {
+        if reason == .accountDeleted {
+            try? store.reset()
+            await api.forgetSignIn()
+        }
+        signedOut = reason
         state = .offline
         runTask = nil
         catchUpTask?.cancel()
@@ -154,7 +194,9 @@ public final class SyncEngine {
             do {
                 while (store.seq ?? 0) < newestKnown, !Task.isCancelled { try await catchUpOnce() }
             } catch DeviceAPIError.signedOut {
-                signOutDetected()
+                await signOutDetected(.refreshFailed)
+            } catch DeviceAPIError.accountDeleted {
+                await signOutDetected(.accountDeleted)
             } catch {
                 // the live loop notices a broken connection; the next start catches up again
                 state = .offline
@@ -189,23 +231,6 @@ public final class SyncEngine {
     // MARK: notice (sync rule 4)
 
     private func lastNoticeFrom(_ changes: ChangesAfter) {
-        let own = deviceName()
-        let others = changes.changes.filter { $0.by.kind != .trash && !($0.by.kind == .device && $0.by.name == own) }
-        guard let newest = others.last else { return }
-        let theirs = others.filter { $0.by.name == newest.by.name }
-        var ids: [String] = []
-        for id in theirs.flatMap(\.recipeIds) where !ids.contains(id) { ids.append(id) }
-        let text: String
-        switch ids.count {
-        case 0:
-            text = "\(newest.by.name) hat die Bibliothek geändert"
-        case 1:
-            let title = store.recipes[ids[0]]?.title ?? "ein Rezept"
-            let revised = theirs.allSatisfy { $0.kind == .recipeRevised }
-            text = "\(newest.by.name) hat \(title) \(revised ? "überarbeitet" : "geändert")"
-        default:
-            text = "\(newest.by.name) hat \(ids.count) Rezepte geändert"
-        }
-        lastNotice = ChangeNotice(author: newest.by.name, recipeIds: ids, text: text)
+        if let notice = ChangeNotice(changes.changes, ownDevice: deviceName()) { lastNotice = notice }
     }
 }

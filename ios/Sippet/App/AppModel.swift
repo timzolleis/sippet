@@ -6,10 +6,13 @@ import UIKit
 /// The wiring of SippetCore: sign-in, the sync engine, and the library writes. Views hold no logic beyond view state.
 @MainActor @Observable
 final class AppModel {
-    enum Phase { case launching, signedOut, signedIn }
+    enum Phase { case launching, signedOut, signedIn, lookingAround }
 
     let tokens: TokenStore
-    let store: LibraryStore
+    /// The cook's library on this device, library.json. Looking around never touches it.
+    private let deviceStore: LibraryStore
+    /// "Look around": the sample library in place of the cook's (ios.md Sample library).
+    private(set) var sample: SampleLibrary?
     private(set) var signIn: SignIn?
     private(set) var api: DeviceAPI?
     private(set) var sync: SyncEngine?
@@ -18,29 +21,47 @@ final class AppModel {
     /// A refusal or failure for the cook, shown in an alert.
     var alertMessage: String?
     private var session: Phase = .launching
+    /// This device deleted the account; SignInScreen says so.
+    private var deletedHere = false
 
     init(tokens: TokenStore = .keychain(), store: LibraryStore = LibraryStore(file: AppConfig.libraryFile)) {
         DeviceName.defaultName = UIDevice.current.model
         self.tokens = tokens
-        self.store = store
+        self.deviceStore = store
     }
 
-    /// Signed out as soon as the sync engine's refresh fails: SignInScreen, library.json kept (account rule 8).
-    var phase: Phase { sync?.isSignedOut == true ? .signedOut : session }
+    /// The library the screens show: the sample while looking around, else the cook's.
+    var store: LibraryStore { sample?.store ?? deviceStore }
+
+    /// Signed out as soon as the sync engine is: a failed refresh keeps library.json (account rule 8), a deleted
+    /// account has already forgotten it (account rule 9).
+    var phase: Phase {
+        if sample != nil { return .lookingAround }
+        return sync?.signedOut != nil ? .signedOut : session
+    }
+
+    /// The account is gone, deleted on this device or another (account rule 9).
+    var isAccountDeleted: Bool { deletedHere || sync?.signedOut == .accountDeleted }
+
+    /// sync rule 4: what others changed, for the banner.
+    var lastNotice: ChangeNotice? { sample?.lastNotice ?? sync?.lastNotice }
 
     var isOffline: Bool {
         #if DEBUG
-        if DemoLibrary.isOn { return DemoLibrary.isOffline }
+        if LaunchArguments.has("-SippetOffline") { return true }
         #endif
+        if sample != nil { return false }
         return sync == nil || sync?.state == .offline
     }
 
     /// Launch: the library is already loaded from disk; decide signed in or out.
     func launch() async {
         #if DEBUG
-        if DemoLibrary.isOn {
-            try? store.replace(with: DemoLibrary.library)
-            session = .signedIn
+        // -SippetDemo: the sample library at launch, for screenshots (ios/scripts/screenshots.sh). -SippetLookAround:
+        // the same with its controls, as after tapping "Look around".
+        if LaunchArguments.has("-SippetDemo") || LaunchArguments.has("-SippetLookAround") {
+            session = .signedOut
+            lookAround()
             return
         }
         if let token = ProcessInfo.processInfo.environment["SIPPET_REFRESH_TOKEN"], !token.isEmpty,
@@ -59,9 +80,6 @@ final class AppModel {
     /// Scene active / background.
     func sceneActive(_ active: Bool) async {
         guard phase == .signedIn else { return }
-        #if DEBUG
-        if DemoLibrary.isOn { return }
-        #endif
         if sync == nil { await connect() }
         if active { sync?.start() } else { sync?.stop() }
     }
@@ -92,6 +110,17 @@ final class AppModel {
         api = nil
     }
 
+    // MARK: look around
+
+    func lookAround() {
+        sample = SampleLibrary()
+    }
+
+    /// Back to SignInScreen; the sample library is thrown away.
+    func leaveSampleLibrary() {
+        sample = nil
+    }
+
     // MARK: sign in and out
 
     /// The first half of signing in: where the web authentication session goes, and what checks its answer.
@@ -112,6 +141,7 @@ final class AppModel {
     /// The second half, with the callback URL of the web authentication session.
     func finishSignIn(_ attempt: SignInAttempt, callback: URL) async throws {
         try await attempt.signIn.exchange(callback: callback, verifier: attempt.verifier, state: attempt.state)
+        deletedHere = false
         disconnect()
         await connect()
         session = .signedIn
@@ -126,21 +156,36 @@ final class AppModel {
         session = .signedOut
     }
 
+    /// The account is gone (deleted here or elsewhere): forget the library and the sign-in on this device.
+    func forgetAccount() async {
+        deletedHere = true
+        sync?.stop()
+        try? store.reset()
+        await api?.forgetSignIn()
+        try? await tokens.clear()
+        disconnect()
+        signIn = nil
+        session = .signedOut
+    }
+
     // MARK: writes. The store changes only through catch-up (ios.md Sync).
 
     @discardableResult
     func edit(_ edits: [LibraryEdit]) async -> Bool {
-        await write { (api) async throws(DeviceAPIError) in _ = try await api.editLibrary(edits) }
+        if let sample { sample.edit(edits); return true }
+        return await write { (api) async throws(DeviceAPIError) in _ = try await api.editLibrary(edits) }
     }
 
     @discardableResult
     func trash(_ ids: [String]) async -> Bool {
-        await write { (api) async throws(DeviceAPIError) in _ = try await api.trashRecipes(ids) }
+        if let sample { sample.trash(ids); return true }
+        return await write { (api) async throws(DeviceAPIError) in _ = try await api.trashRecipes(ids) }
     }
 
     @discardableResult
     func restore(_ ids: [String]) async -> Bool {
-        await write { (api) async throws(DeviceAPIError) in _ = try await api.restoreRecipes(ids) }
+        if let sample { sample.restore(ids); return true }
+        return await write { (api) async throws(DeviceAPIError) in _ = try await api.restoreRecipes(ids) }
     }
 
     /// Offline, nothing is sent or queued (sync rule 5); a refusal shows each problem's message.
@@ -162,6 +207,8 @@ final class AppModel {
             case .signedOut:
                 disconnect()
                 session = .signedOut
+            case .accountDeleted:
+                await forgetAccount()
             case .notFound:
                 alertMessage = String(localized: "This recipe is gone.")
             case .changesNotReached, .server:

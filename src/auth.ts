@@ -73,6 +73,26 @@ const consumeInvitation =
     }
   }
 
+// ── deleting an account (account rule 9) ───────────────────────────────────
+
+// Deleting needs a passkey sign-in this recent, so a session left open on a shared computer can't do it.
+export const deleteNeedsSignInWithin = 5 * 60_000
+
+// Every row that names this cook, in one D1 batch (a transaction): children first, so it holds with or without
+// foreign-key enforcement. The invitation goes too: it carries the name and e-mail.
+export const deleteCook = async ({ db, cookId }: { db: D1Database; cookId: string }): Promise<void> => {
+  const byUser = ["invitation:user_id", "oauthAccessToken:userId", "oauthRefreshToken:userId", "oauthConsent:userId", "oauthClient:userId", "passkey:userId", "session:userId", "account:userId"]
+
+  await db.batch([
+    ...byUser.map((entry) => {
+      const [table, column] = entry.split(":")
+
+      return db.prepare(`DELETE FROM "${table}" WHERE "${column}" = ?1`).bind(cookId)
+    }),
+    db.prepare(`DELETE FROM "user" WHERE "id" = ?1`).bind(cookId),
+  ])
+}
+
 // ── hooks ──────────────────────────────────────────────────────────────────
 
 // account rule 3: never the last passkey

@@ -24,14 +24,20 @@ enum AppConfig {
         #endif
     }
 
+    /// The account page: connect Claude, passkeys, connections (account-ui.md).
+    static var accountURL: URL { serverURL.appending(path: "account") }
+    /// The account page with the delete confirmation open; it returns to `accountDeletedCallback` when done.
+    static var deleteAccountURL: URL { accountURL.appending(queryItems: [URLQueryItem(name: "delete", value: "app")]) }
+    static let accountDeletedCallbackPath = "/account-deleted"
+    static var privacyURL: URL { productionURL.appending(path: "privacy") }
+    /// The scheme of the sign-in and delete callbacks (Info.plist URL type).
+    static let callbackScheme = "de.bastelboxx.sippet"
+
     static var language: Language { Language(code: Locale.preferredLanguages.first) }
 
     static var libraryFile: URL {
         let dir = URL.applicationSupportDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        #if DEBUG
-        if DemoLibrary.isOn { return dir.appending(path: "demo-library.json") }
-        #endif
         return dir.appending(path: "library.json")
     }
 }

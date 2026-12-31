@@ -212,6 +212,24 @@ export default class Sippet extends Cloudflare.Worker<Sippet>()(
         return HttpServerResponse.empty({ status: 204 })
       })
 
+    // account rule 9. The library goes first: if D1 then fails, the cook is still signed in and can try again.
+    const handleAccountDelete = (request: ServerRequest.HttpServerRequest) =>
+      Effect.gen(function* () {
+        if (request.method !== "POST") return text("method not allowed", 405)
+        const { env, auth: authModule } = yield* authEnv
+
+        if (request.headers["origin"] !== new URL(env.PUBLIC_URL).origin) return text("forbidden", 403)
+        const web = yield* toWeb(request)
+        const session = yield* Effect.promise(() => authModule.createAuth(env).api.getSession({ headers: web.headers }))
+
+        // No session, or one signed in too long ago: the page signs in with a passkey and asks again.
+        if (session === null || Date.now() - new Date(session.session.createdAt).getTime() > authModule.deleteNeedsSignInWithin) return text("sign in again", 401)
+        yield* libraries.getByName(session.user.id).deleteLibrary()
+        yield* Effect.promise(() => authModule.deleteCook({ db: env.DB, cookId: session.user.id }))
+
+        return HttpServerResponse.empty({ status: 204 })
+      })
+
     const handleAuth = (request: ServerRequest.HttpServerRequest, pathname: string) =>
       Effect.gen(function* () {
         const { env, auth } = yield* authEnv
@@ -237,6 +255,8 @@ export default class Sippet extends Cloudflare.Worker<Sippet>()(
         if (pathname === "/api/invitation") return yield* handleInvitation(request)
 
         if (pathname === "/api/connections" || pathname.startsWith("/api/connections/")) return yield* handleConnections(request)
+
+        if (pathname === "/api/account/delete") return yield* handleAccountDelete(request)
 
         if (pathname.startsWith("/api/auth/") || pathname.startsWith("/.well-known/")) return yield* handleAuth(request, pathname)
 

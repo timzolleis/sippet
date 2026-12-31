@@ -9,6 +9,8 @@ public enum DeviceAPIError: Error, Sendable, Equatable {
     case notFound([String])
     /// 409: load the library again (sync rule 6).
     case changesNotReached
+    /// 410: the cook deleted the account (account rule 9). The device forgets its copy.
+    case accountDeleted
     case server
 }
 
@@ -72,6 +74,11 @@ public actor DeviceAPI {
     }
 
     /// Refresh the access token now (the live socket closed with 4401). Single flight.
+    /// The account is gone: nothing left to refresh. The device id stays, like after signing out.
+    public func forgetSignIn() async {
+        try? await tokens.clear()
+    }
+
     public func refreshTokens() async throws(DeviceAPIError) {
         _ = try await refreshed(replacing: await tokens.accessToken())
     }
@@ -109,6 +116,7 @@ public actor DeviceAPI {
         case 200..<300: return data
         case 404: throw .notFound((try? JSONDecoder().decode(NotFoundBody.self, from: data))?.recipeIds ?? [])
         case 409: throw .changesNotReached
+        case 410: throw .accountDeleted
         case 422: throw .refused((try? JSONDecoder().decode(RefusedBody.self, from: data))?.problems ?? [])
         default: throw .server
         }

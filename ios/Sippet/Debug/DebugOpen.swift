@@ -23,6 +23,15 @@ struct DebugOpen: ViewModifier {
             }
             .task {
                 let args = ProcessInfo.processInfo.arguments
+                // -SippetClaude <n>: press "Simulate Claude" n times, a second apart.
+                if let times = LaunchArguments.value("-SippetClaude").flatMap(Int.init), let sample = model.sample {
+                    Task {
+                        for _ in 0..<times {
+                            try? await Task.sleep(for: .seconds(1))
+                            sample.simulateClaude()
+                        }
+                    }
+                }
                 if args.contains("-SippetLandscape") {
                     let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
                     scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }

@@ -15,7 +15,8 @@ The only web UI. Claude's sign-in always goes through a browser, so these pages 
 |---|---|---|
 | `/join#<token>` | create the account with a passkey | 1, 7 |
 | `/connect?…` | Better Auth's `loginPage` and `consentPage`: sign in and approve Claude, one passkey tap | 2, 4 |
-| `/account` | sign in if needed; connect Claude, connections, passkeys | 2, 3, 5 |
+| `/account` | sign in if needed; connect Claude, connections, passkeys, delete the account | 2, 3, 5, 9 |
+| `/privacy` | the privacy policy, linked from every page's footer and from the app | |
 
 - The token is in the fragment, so it never reaches a server log. `/join` is a static file.
 - Rejected: separate sign-in and consent pages. That's two screens and two taps for one intent.
@@ -93,13 +94,17 @@ When it's done, the page goes to `/account`, which opens on "Connect Claude".
 
 ### `/account`
 
-Without a session, it shows a single card: "Bei Sippet anmelden" / "Sign in to Sippet" with "Mit Passkey anmelden" / "Sign in with passkey". With one, it shows three cards, and "Abmelden" / "Sign out" sits top right:
+Without a session, it shows a single card: "Bei Sippet anmelden" / "Sign in to Sippet" with "Mit Passkey anmelden" / "Sign in with passkey". With one, it shows four cards, and "Abmelden" / "Sign out" sits top right:
 
 | Group | Content |
 |---|---|
 | Claude verbinden / Connect Claude | "Füge in Claude einen eigenen Connector mit dieser Adresse hinzu" / "In Claude, add a custom connector with this address" · `https://sippet.bastelboxx.de/mcp` · "Kopieren" / "Copy" (the label becomes "Kopiert" / "Copied" for 2 s) |
 | Verbindungen / Connections | rows: client name, "verbunden am 12. Okt. 2026" / "connected Oct 12, 2026" · "Trennen" / "Disconnect"; confirmation: "Claude (claude.ai) trennen?" / "Disconnect Claude (claude.ai)?", "Seine Änderungen bleiben." / "Its changes stay." → "Trennen" / "Disconnect", "Abbrechen" / "Cancel"; toast "Claude (claude.ai) getrennt" / "Claude (claude.ai) disconnected". Empty: "Noch nichts verbunden" / "Nothing connected yet" |
 | Passkeys | rows: name, added date, a menu with "Umbenennen…" / "Rename…" and "Entfernen…" / "Remove…". Rename: dialog "Passkey umbenennen" / "Rename passkey", field "Name", "Speichern" / "Save"; toast "Passkey umbenannt" / "Passkey renamed". Remove: "iPhone entfernen?" / "Remove iPhone?"; toast "iPhone entfernt" / "iPhone removed". With one passkey left, Remove is gone and the card says "Dein einziger Passkey kann nicht entfernt werden." / "Your only passkey can't be removed." (account rule 3) · header action "Passkey hinzufügen" / "Add passkey"; toast "Passkey hinzugefügt" / "Passkey added" |
+| Konto löschen / Delete account | "Löscht sofort alle deine Rezepte, Tags, Sammlungen, Passkeys und Verbindungen." / "Deletes all your recipes, tags, collections, passkeys and connections at once." · "Konto löschen…" / "Delete account…" (destructive). Confirmation: "Dein Konto löschen?" / "Delete your account?", "Alles ist sofort weg, auch für Claude und auf deinen Geräten. Das lässt sich nicht rückgängig machen." / "Everything is gone at once, for Claude and on your devices too. This can't be undone." → "Endgültig löschen" / "Delete for good". A 401 (sign-in older than 5 minutes) signs in with a passkey and asks once more. Then the page says "Dein Konto ist gelöscht" / "Your account is deleted", "Deine Rezepte und alles andere sind weg. Danke, dass du mit Sippet gekocht hast." / "Your recipes and everything else are gone. Thanks for cooking with Sippet." (account rule 9) |
+
+- `/account?delete` opens the confirmation at once; `?delete=app` (the app's Settings) also returns to `de.bastelboxx.sippet:/account-deleted` when done, so the app forgets its copy.
+- Every page's footer links "Datenschutz" / "Privacy" (`/privacy`). The text is in `web/src/app/privacy-text.ts`, with the operator's name and contact once at the top.
 
 ## Verified (better-auth 1.7.13)
 

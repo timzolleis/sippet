@@ -3,9 +3,9 @@
 //   invitation → passkey registration → sign-in → DCR → authorize → consent → token → /mcp → disconnect.
 // Prints the facts hosting.md "Verify before building on it" 1–3 depend on. Run: node scripts/verify-local.ts [http://localhost:1337]
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto"
-import { readdirSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { Schema } from "effect"
+import { localD1File } from "./local-cook.ts"
 import { at, cbor, connectMcp, json, JsonObject, Open, textOf } from "./support.ts"
 
 const origin = process.argv[2] ?? "http://localhost:1337"
@@ -100,14 +100,7 @@ const getCredential = (options: { challenge: string }) => {
 
 // ── local D1 ───────────────────────────────────────────────────────────────
 
-const localD1 = () => {
-  const dir = ".alchemy/local/d1/cloudflare-runtime-D1DatabaseObject"
-  const file = readdirSync(dir).find((name) => name.endsWith(".sqlite") && name !== "metadata.sqlite")
-
-  if (file === undefined) throw new Error(`no local D1 file in ${dir}; is pnpm dev running?`)
-
-  return new DatabaseSync(`${dir}/${file}`)
-}
+const localD1 = () => new DatabaseSync(localD1File())
 
 const insertInvitation = ({ name, email, expiresInMs }: { name: string; email: string; expiresInMs: number }) => {
   const token = randomBytes(32).toString("base64url")

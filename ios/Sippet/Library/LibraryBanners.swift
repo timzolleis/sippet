@@ -47,14 +47,14 @@ struct LibraryBanners: View {
         }
     }
 
-    /// Built here so it follows the device language (the core's text is German only).
+    /// "Claude revised Zupfkuchen", "Claude changed 4 recipes", in the device's language.
     private func text(_ notice: ChangeNotice) -> String {
         if notice.recipeIds.count == 1, let title = store.recipes[notice.recipeIds[0]]?.title {
-            return String(localized: "\(notice.author) changed \(title)")
+            return notice.isRevision
+                ? String(localized: "\(notice.author) revised \(title)")
+                : String(localized: "\(notice.author) changed \(title)")
         }
-        if notice.recipeIds.count > 1 {
-            return String(localized: "\(notice.author) changed \(notice.recipeIds.count) recipes")
-        }
-        return notice.text
+        if notice.recipeIds.isEmpty { return String(localized: "\(notice.author) changed the library") }
+        return String(localized: "\(notice.author) changed \(notice.recipeIds.count) recipes")
     }
 }

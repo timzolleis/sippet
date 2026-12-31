@@ -34,7 +34,7 @@ private struct Root: View {
                 ProgressView()
             case .signedOut:
                 SignInScreen(model: model)
-            case .signedIn:
+            case .signedIn, .lookingAround:
                 LibraryScreen(model: model)
                     #if DEBUG
                     .modifier(DebugOpen(model: model))
